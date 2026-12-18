@@ -120,3 +120,45 @@ def test_api_multimodal_predict_with_house_image() -> None:
     assert body["visual_analysis"] is not None
     assert body["visual_analysis"]["overall_visual_score"] > 50.0
     assert "visual_value_impact_aud" in body["visual_analysis"]
+
+
+def test_any_australian_address_interpolation_and_enrichment() -> None:
+    # Ballarat VIC 3350 is NOT in the 40 curated suburbs — must interpolate smoothly nationwide!
+    enrich = client.get(
+        "/api/address/enrich",
+        params={"lat": -37.5622, "lon": 143.8503, "suburb": "Ballarat", "postcode": "3350", "state": "VIC"},
+    )
+    assert enrich.status_code == 200
+    edata = enrich.json()
+    assert edata["suburb_profile"]["state"] == "VIC"
+    assert edata["suggested_property"]["frontage_m"] > 0
+    assert 1900 <= edata["suggested_property"]["built_year"] <= 2026
+    assert 10 <= edata["walkability_score"] <= 100
+
+    val = client.post(
+        "/api/predict",
+        json={
+            "address": "15 Sturt St, Ballarat Central VIC 3350",
+            "suburb": "Ballarat Central",
+            "postcode": "3350",
+            "state": "VIC",
+            "lat": -37.5622,
+            "lon": 143.8503,
+            "property_type": "House",
+            "bedrooms": 4,
+            "bathrooms": 2,
+            "car_spaces": 2,
+            "land_sqm": 620,
+            "frontage_m": 18.5,
+            "floor_sqm": 220,
+            "built_year": 2012,
+            "station_km": 1.1,
+            "school_km": 0.6,
+            "park_km": 0.4,
+            "amenity_km": 0.5,
+            "walkability_score": 82,
+        },
+    )
+    assert val.status_code == 200
+    assert val.json()["valuation"]["predicted_price_aud"] > 300_000
+

@@ -33,6 +33,36 @@ export interface AddressSuggestion {
   source: string;
 }
 
+export interface AddressEnrichment {
+  source: string;
+  cbd_km: number;
+  coast_km: number;
+  walkability_score: number;
+  suburb_profile: SuburbItem;
+  suggested_property: {
+    property_type: "House" | "Townhouse" | "Apartment";
+    bedrooms: number;
+    bathrooms: number;
+    car_spaces: number;
+    land_sqm: number;
+    floor_sqm: number;
+    frontage_m: number;
+    built_year: number;
+    school_rating: number;
+    station_km: number;
+    school_km: number;
+    park_km: number;
+    amenity_km: number;
+    walkability_score: number;
+  };
+  nearby_highlights: {
+    nearest_school: { name: string; distance_km: number };
+    nearest_transit: { name: string; distance_km: number };
+    nearest_park: { name: string; distance_km: number };
+    nearest_amenity: { name: string; distance_km: number };
+  };
+}
+
 export interface PredictPayload {
   address?: string;
   suburb: string;
@@ -45,11 +75,18 @@ export interface PredictPayload {
   bathrooms: number;
   car_spaces: number;
   land_sqm: number;
+  frontage_m: number;
   floor_sqm: number;
-  building_age_yrs: number;
+  built_year: number;
   has_pool: boolean;
   has_solar: boolean;
   renovated: boolean;
+  station_km: number;
+  school_km: number;
+  park_km: number;
+  amenity_km: number;
+  walkability_score: number;
+  school_rating: number;
   rba_cash_rate: number;
 }
 
@@ -106,11 +143,7 @@ export interface PredictionResponse {
       summary: string;
     };
   };
-  shap_waterfall: Array<{
-    group: string;
-    impact_aud: number;
-    impact_pct: number;
-  }>;
+  shap_waterfall: Array<{ group: string; impact_aud: number; impact_pct: number }>;
   rba_sensitivity_curve: Array<{
     rba_cash_rate: number;
     mortgage_rate: number;
@@ -185,16 +218,33 @@ export interface ModelMetricsResponse {
 export async function fetchSuburbs(state?: string): Promise<SuburbItem[]> {
   const url = state && state !== "ALL" ? `${API_BASE}/api/suburbs?state=${state}` : `${API_BASE}/api/suburbs`;
   const res = await fetch(url);
-  if (!res.ok) throw new Error("Failed to load Australian suburbs");
-  const data = await res.json();
-  return data.suburbs;
+  if (!res.ok) throw new Error("Failed to load suburbs");
+  return (await res.json()).suburbs;
 }
 
 export async function searchAddresses(q: string): Promise<AddressSuggestion[]> {
   const res = await fetch(`${API_BASE}/api/address/search?q=${encodeURIComponent(q)}`);
   if (!res.ok) return [];
-  const data = await res.json();
-  return data.results || [];
+  return (await res.json()).results || [];
+}
+
+export async function enrichAddress(params: {
+  lat: number;
+  lon: number;
+  suburb: string;
+  postcode: string;
+  state: string;
+}): Promise<AddressEnrichment> {
+  const qs = new URLSearchParams({
+    lat: String(params.lat),
+    lon: String(params.lon),
+    suburb: params.suburb,
+    postcode: params.postcode,
+    state: params.state,
+  });
+  const res = await fetch(`${API_BASE}/api/address/enrich?${qs.toString()}`);
+  if (!res.ok) throw new Error("Address enrichment unavailable");
+  return res.json();
 }
 
 export async function fetchModelMetrics(): Promise<ModelMetricsResponse> {
@@ -211,14 +261,10 @@ export async function runValuation(
     const form = new FormData();
     form.append("payload", JSON.stringify(payload));
     form.append("image", imageFile);
-    const res = await fetch(`${API_BASE}/api/predict-with-image`, {
-      method: "POST",
-      body: form,
-    });
+    const res = await fetch(`${API_BASE}/api/predict-with-image`, { method: "POST", body: form });
     if (!res.ok) throw new Error(await res.text());
     return res.json();
   }
-
   const res = await fetch(`${API_BASE}/api/predict`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

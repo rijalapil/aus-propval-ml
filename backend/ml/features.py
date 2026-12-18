@@ -17,15 +17,21 @@ BASE_NUMERIC_FEATURES: list[str] = [
     "car_spaces",
     "land_sqm",
     "log_land_sqm",
+    "frontage_m",
     "floor_sqm",
     "log_floor_sqm",
     "building_age_yrs",
+    "built_year",
     "has_pool",
     "has_solar",
     "renovated",
     "cbd_km",
     "coast_km",
     "station_km",
+    "school_km",
+    "park_km",
+    "amenity_km",
+    "walkability_score",
     "school_rating",
     "seifa_score",
     "log_suburb_median",
@@ -57,9 +63,10 @@ ALL_MODEL_FEATURES: list[str] = BASE_NUMERIC_FEATURES + CATEGORICAL_ONEHOT_FEATU
 
 # Feature subsets for quantitative ablation study
 PROPERTY_ONLY_FEATURES: list[str] = [
-    "sale_year", "bedrooms", "bathrooms", "car_spaces", "land_sqm", "log_land_sqm",
-    "floor_sqm", "log_floor_sqm", "building_age_yrs", "has_pool", "has_solar",
-    "renovated", "cbd_km", "coast_km", "station_km", "school_rating", "seifa_score",
+    "sale_year", "bedrooms", "bathrooms", "car_spaces", "land_sqm", "log_land_sqm", "frontage_m",
+    "floor_sqm", "log_floor_sqm", "building_age_yrs", "built_year", "has_pool", "has_solar",
+    "renovated", "cbd_km", "coast_km", "station_km", "school_km", "park_km", "amenity_km",
+    "walkability_score", "school_rating", "seifa_score",
     "log_suburb_median", *CATEGORICAL_ONEHOT_FEATURES,
 ]
 PLUS_SUBURB_BEHAVIOUR_FEATURES: list[str] = PROPERTY_ONLY_FEATURES + [
@@ -99,14 +106,14 @@ def feature_to_shap_group(feature_name: str) -> str:
     """Map individual model features to clean business-readable SHAP waterfall buckets."""
     if feature_name in ("log_suburb_median", "seifa_score", "cbd_km", "coast_km") or feature_name.startswith("state_"):
         return "Suburb & Location Tier"
-    if feature_name in ("bedrooms", "bathrooms", "car_spaces", "land_sqm", "log_land_sqm", "floor_sqm", "log_floor_sqm") or feature_name.startswith("ptype_"):
-        return "Property Size & Layout"
+    if feature_name in ("bedrooms", "bathrooms", "car_spaces", "land_sqm", "log_land_sqm", "frontage_m", "floor_sqm", "log_floor_sqm") or feature_name.startswith("ptype_"):
+        return "Property Size, Land & Frontage"
     if feature_name in ("rba_cash_rate", "rba_cash_rate_lag6m", "mortgage_rate", "borrowing_power_idx", "cpi_yoy", "housing_credit_yoy", "sale_year"):
         return "RBA Interest Rate & Macro"
     if feature_name in ("buyer_demand_idx", "seller_supply_idx", "demand_supply_ratio", "days_on_market", "clearance_rate", "vendor_discount_pct"):
         return "Buyer & Seller Market Behaviour"
     if feature_name == "visual_condition_score" or feature_name.startswith("vis_emb_"):
         return "House Photo / Visual Condition"
-    if feature_name in ("has_pool", "has_solar", "school_rating", "station_km"):
-        return "Lifestyle, School & Transit"
-    return "Renovation & Building Age"
+    if feature_name in ("has_pool", "has_solar", "school_rating", "station_km", "school_km", "park_km", "amenity_km", "walkability_score"):
+        return "Schools, Transit & Amenities"
+    return "Built Year & Renovation"

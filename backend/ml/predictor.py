@@ -18,6 +18,7 @@ from backend.data.generate_dataset import (
     load_rba_history,
     load_suburbs,
 )
+from backend.ml.address_intel import state_from_postcode_or_coords, synthesize_suburb_profile
 from backend.ml.features import ALL_MODEL_FEATURES, engineer_features, feature_to_shap_group
 from backend.ml.train import BUNDLE_PATH, METRICS_PATH, train_pipeline
 from backend.ml.vision import DEFAULT_ENCODER, VISION_FEATURE_NAMES, VisualAssessment, embedding_from_condition_score
@@ -92,7 +93,7 @@ class ValuationEngine:
         lat: float | None = None,
         lon: float | None = None,
     ) -> dict[str, Any]:
-        """Find best-matching Australian suburb profile by postcode, name, or nearest coordinates."""
+        """Resolve ANY Australian address/postcode/lat-lon using curated index + nationwide IDW interpolation."""
         if postcode:
             p_clean = str(postcode).strip()
             for s in self.suburbs:
@@ -103,11 +104,21 @@ class ValuationEngine:
             for s in self.suburbs:
                 if s["suburb"].lower() == s_low:
                     return s
+        if lat is not None and lon is not None:
+            st = state.strip().upper() if state else state_from_postcode_or_coords(postcode, lat, lon)
+            return synthesize_suburb_profile(
+                lat=lat,
+                lon=lon,
+                suburb=suburb or "",
+                postcode=postcode or "",
+                state=st,
+                known_suburbs=self.suburbs,
+            )
+        if suburb:
+            s_low = suburb.strip().lower()
             for s in self.suburbs:
                 if s_low in s["suburb"].lower() or s_low in s["city"].lower():
                     return s
-        if lat is not None and lon is not None:
-            return min(self.suburbs, key=lambda s: _haversine_km(lat, lon, s["lat"], s["lon"]))
         if state:
             st_up = state.strip().upper()
             for s in self.suburbs:
@@ -149,22 +160,53 @@ class ValuationEngine:
             v_score = float(payload.get("visual_condition_score", 72.0 if payload.get("renovated") else 60.0))
             v_emb = embedding_from_condition_score(v_score)
 
+        sale_year = int(payload.get("sale_year", 2026))
+        if payload.get("built_year") is not None:
+            built_year = int(payload["built_year"])
+            building_age = max(0, sale_year - built_year)
+        else:
+            building_age = int(payload.get("building_age_yrs", 18))
+            built_year = max(1900, sale_year - building_age)
+
+        land_sqm = float(0.0 if ptype == "Apartment" else payload.get("land_sqm", 520.0))
+        frontage_m = float(
+            0.0
+            if ptype == "Apartment"
+            else payload.get("frontage_m", round(math.sqrt(max(land_sqm, 120.0)) * 0.68, 1))
+        )
+        station_km = float(payload.get("station_km", max(0.8, round(sub["cbd_km"] * 0.14, 2))))
+        school_km = float(payload.get("school_km", round(min(2.8, max(0.35, 0.55 + sub["cbd_km"] * 0.025)), 2)))
+        park_km = float(payload.get("park_km", round(min(1.8, max(0.20, 0.35 + sub["cbd_km"] * 0.015)), 2)))
+        amenity_km = float(payload.get("amenity_km", round(min(2.4, max(0.20, 0.45 + sub["cbd_km"] * 0.022)), 2)))
+        walkability = int(
+            payload.get(
+                "walkability_score",
+                int(np.clip(100.0 - station_km * 8.0 - amenity_km * 14.0 - school_km * 8.0 - park_km * 10.0, 20, 98)),
+            )
+        )
+
         row: dict[str, Any] = {
-            "sale_year": int(payload.get("sale_year", 2026)),
+            "sale_year": sale_year,
             "state": sub["state"],
             "property_type": ptype,
             "bedrooms": int(payload.get("bedrooms", 3)),
             "bathrooms": int(payload.get("bathrooms", 2)),
             "car_spaces": int(payload.get("car_spaces", 2)),
-            "land_sqm": float(0.0 if ptype == "Apartment" else payload.get("land_sqm", 520.0)),
+            "land_sqm": land_sqm,
+            "frontage_m": frontage_m,
             "floor_sqm": float(payload.get("floor_sqm", 190.0 if ptype == "House" else 95.0)),
-            "building_age_yrs": int(payload.get("building_age_yrs", 18)),
+            "building_age_yrs": building_age,
+            "built_year": built_year,
             "has_pool": int(bool(payload.get("has_pool", False))),
             "has_solar": int(bool(payload.get("has_solar", False))),
             "renovated": int(bool(payload.get("renovated", False))),
             "cbd_km": float(payload.get("cbd_km", sub["cbd_km"])),
             "coast_km": float(payload.get("coast_km", sub["coast_km"])),
-            "station_km": float(payload.get("station_km", max(0.8, round(sub["cbd_km"] * 0.14, 2)))),
+            "station_km": station_km,
+            "school_km": school_km,
+            "park_km": park_km,
+            "amenity_km": amenity_km,
+            "walkability_score": walkability,
             "school_rating": float(payload.get("school_rating", round(min(9.6, 6.2 + (sub["seifa_score"] - 1000) / 48.0), 1))),
             "seifa_score": float(sub["seifa_score"]),
             "suburb_median_ref": base_med,

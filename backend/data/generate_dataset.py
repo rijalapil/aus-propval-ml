@@ -120,11 +120,23 @@ def build_national_dataset(n_sales: int = 18000, seed: int = 42) -> pd.DataFrame
             base_med = float(sub["median_unit"])
 
         building_age = int(np.clip(rng.gamma(2.5, 11.0), 0, 110))
+        built_year = int(np.clip(year - building_age, 1900, 2026))
+        frontage_m = float(
+            0.0
+            if ptype == "Apartment"
+            else np.clip(np.sqrt(max(land_sqm, 120.0)) * rng.uniform(0.55, 0.82), 5.0, 42.0)
+        )
         has_pool = int(ptype == "House" and rng.random() < (0.34 if sub["state"] in ("QLD", "WA", "NT") else 0.18))
         has_solar = int(ptype != "Apartment" and rng.random() < (0.42 if year >= 2021 else 0.22))
         renovated = int(rng.random() < 0.36)
         school_rating = float(np.clip(6.2 + (sub["seifa_score"] - 1000) / 48.0 + rng.normal(0, 0.75), 3.5, 9.9))
         station_km = float(np.clip(rng.lognormal(np.log(max(0.7, sub["cbd_km"] * 0.14)), 0.55), 0.15, 14.0))
+        school_km = float(np.clip(rng.lognormal(np.log(max(0.55, 0.45 + sub["cbd_km"] * 0.025)), 0.45), 0.15, 8.0))
+        park_km = float(np.clip(rng.lognormal(np.log(max(0.35, 0.30 + sub["cbd_km"] * 0.015)), 0.45), 0.10, 5.0))
+        amenity_km = float(np.clip(rng.lognormal(np.log(max(0.45, 0.35 + sub["cbd_km"] * 0.022)), 0.45), 0.10, 8.0))
+        walkability_score = int(
+            np.clip(100.0 - station_km * 8.0 - amenity_km * 14.0 - school_km * 8.0 - park_km * 10.0, 20, 98)
+        )
 
         # Dynamic suburb buyer/seller behaviour evolving with RBA rate cycle
         cash_rate = float(q_row["cash_rate"])
@@ -174,6 +186,7 @@ def build_national_dataset(n_sales: int = 18000, seed: int = 42) -> pd.DataFrame
         log_price += (cars - 1.5) * 0.032
         if ptype != "Apartment":
             log_price += 0.22 * np.log(max(land_sqm, 120.0) / 480.0)
+            log_price += 0.038 * np.log(max(frontage_m, 5.0) / 14.0)
         log_price += 0.28 * np.log(max(floor_sqm, 45.0) / (180.0 if ptype == "House" else 95.0))
         log_price += 0.055 * has_pool + 0.018 * has_solar + 0.065 * renovated
         log_price -= min(building_age, 45) * 0.0018
@@ -182,6 +195,10 @@ def build_national_dataset(n_sales: int = 18000, seed: int = 42) -> pd.DataFrame
             log_price += 0.085
         log_price += (school_rating - 7.0) * 0.028
         log_price -= np.log1p(station_km) * 0.032
+        log_price -= np.log1p(school_km) * 0.018
+        log_price -= np.log1p(amenity_km) * 0.022
+        log_price -= np.log1p(park_km) * 0.014
+        log_price += ((walkability_score - 65.0) / 100.0) * 0.045
         # Suburb buyer/seller demand-supply pressure
         log_price += (buyer_demand - sub["buyer_demand_idx"]) * 0.0038
         log_price -= (seller_supply - sub["seller_supply_idx"]) * 0.0026
@@ -208,14 +225,20 @@ def build_national_dataset(n_sales: int = 18000, seed: int = 42) -> pd.DataFrame
             "bathrooms": baths,
             "car_spaces": cars,
             "land_sqm": round(land_sqm, 1),
+            "frontage_m": round(frontage_m, 1),
             "floor_sqm": round(floor_sqm, 1),
             "building_age_yrs": building_age,
+            "built_year": built_year,
             "has_pool": has_pool,
             "has_solar": has_solar,
             "renovated": renovated,
             "cbd_km": sub["cbd_km"],
             "coast_km": sub["coast_km"],
             "station_km": round(station_km, 2),
+            "school_km": round(school_km, 2),
+            "park_km": round(park_km, 2),
+            "amenity_km": round(amenity_km, 2),
+            "walkability_score": walkability_score,
             "school_rating": round(school_rating, 2),
             "seifa_score": sub["seifa_score"],
             "suburb_median_ref": round(base_med, 0),

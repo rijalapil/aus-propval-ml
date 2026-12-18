@@ -10,6 +10,12 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.api.schemas import PredictRequest
+from backend.ml.address_intel import (
+    STATE_NAME_TO_CODE,
+    enrich_address_live,
+    estimate_cbd_and_coast_km,
+    state_from_postcode_or_coords,
+)
 from backend.ml.predictor import get_engine
 
 app = FastAPI(
@@ -55,12 +61,57 @@ def list_suburbs(state: str | None = Query(default=None)) -> dict[str, Any]:
 
 @app.get("/api/address/search")
 async def search_australian_address(q: str = Query(..., min_length=2)) -> dict[str, Any]:
-    """Autocomplete real Australian addresses from curated index + live OpenStreetMap Nominatim."""
+    """Autocomplete ANY real Australian street address via live OpenStreetMap Nominatim + curated index."""
     eng = get_engine()
     ql = q.strip().lower()
-
-    # 1. Fast matches from our 8-state real Australian sample addresses & suburbs
     matches: list[dict[str, Any]] = []
+
+    # 1. Live OpenStreetMap Nominatim search across ALL addresses in Australia first!
+    try:
+        async with httpx.AsyncClient(timeout=4.5) as client:
+            resp = await client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": f"{q}, Australia",
+                    "format": "jsonv2",
+                    "addressdetails": 1,
+                    "countrycodes": "au",
+                    "limit": 6,
+                },
+                headers={"User-Agent": "AusPropValAI/2.0"},
+            )
+            if resp.status_code == 200:
+                for item in resp.json():
+                    addr = item.get("address", {})
+                    lat_v, lon_v = float(item["lat"]), float(item["lon"])
+                    pc = str(addr.get("postcode", ""))
+                    st_code = STATE_NAME_TO_CODE.get(
+                        addr.get("state", ""), state_from_postcode_or_coords(pc, lat_v, lon_v)
+                    )
+                    sub_name = (
+                        addr.get("suburb")
+                        or addr.get("town")
+                        or addr.get("village")
+                        or addr.get("city_district")
+                        or addr.get("city")
+                        or q
+                    )
+                    matches.append(
+                        {
+                            "label": item.get("display_name", q).replace(", Australia", ""),
+                            "suburb": sub_name,
+                            "postcode": pc,
+                            "state": st_code,
+                            "city": addr.get("city") or sub_name,
+                            "lat": lat_v,
+                            "lon": lon_v,
+                            "source": "nominatim_au",
+                        }
+                    )
+    except Exception:
+        pass
+
+    # 2. Supplement with instant curated real addresses across all 8 states
     for sub in eng.suburbs:
         if (
             ql in sub["suburb"].lower()
@@ -70,68 +121,50 @@ async def search_australian_address(q: str = Query(..., min_length=2)) -> dict[s
             or any(ql in a.lower() for a in sub.get("sample_addresses", []))
         ):
             for addr in sub.get("sample_addresses", [])[:2]:
-                matches.append(
-                    {
-                        "label": addr,
-                        "suburb": sub["suburb"],
-                        "postcode": sub["postcode"],
-                        "state": sub["state"],
-                        "city": sub["city"],
-                        "lat": sub["lat"],
-                        "lon": sub["lon"],
-                        "source": "curated",
-                    }
-                )
-        if len(matches) >= 6:
+                if not any(m["label"].lower() == addr.lower() for m in matches):
+                    matches.append(
+                        {
+                            "label": addr,
+                            "suburb": sub["suburb"],
+                            "postcode": sub["postcode"],
+                            "state": sub["state"],
+                            "city": sub["city"],
+                            "lat": sub["lat"],
+                            "lon": sub["lon"],
+                            "source": "curated",
+                        }
+                    )
+        if len(matches) >= 8:
             break
 
-    # 2. Enrich with live OpenStreetMap Nominatim real Australian address geocoding when online
-    if len(matches) < 5:
-        try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
-                resp = await client.get(
-                    "https://nominatim.openstreetmap.org/search",
-                    params={
-                        "q": f"{q}, Australia",
-                        "format": "jsonv2",
-                        "addressdetails": 1,
-                        "countrycodes": "au",
-                        "limit": 5,
-                    },
-                    headers={"User-Agent": "AusPropValAI/1.0"},
-                )
-                if resp.status_code == 200:
-                    state_map = {
-                        "New South Wales": "NSW",
-                        "Victoria": "VIC",
-                        "Queensland": "QLD",
-                        "Western Australia": "WA",
-                        "South Australia": "SA",
-                        "Tasmania": "TAS",
-                        "Australian Capital Territory": "ACT",
-                        "Northern Territory": "NT",
-                    }
-                    for item in resp.json():
-                        addr = item.get("address", {})
-                        st_code = state_map.get(addr.get("state", ""), "NSW")
-                        sub_name = addr.get("suburb") or addr.get("town") or addr.get("city") or q
-                        pc = str(addr.get("postcode", ""))
-                        matches.append(
-                            {
-                                "label": item.get("display_name", q).replace(", Australia", ""),
-                                "suburb": sub_name,
-                                "postcode": pc,
-                                "state": st_code,
-                                "city": addr.get("city") or sub_name,
-                                "lat": float(item["lat"]),
-                                "lon": float(item["lon"]),
-                                "source": "nominatim_au",
-                            }
-                        )
-        except Exception:
-            pass
-
     return {"query": q, "results": matches[:8]}
+
+
+@app.get("/api/address/enrich")
+async def enrich_australian_address(
+    lat: float = Query(...),
+    lon: float = Query(...),
+    suburb: str = Query(default=""),
+    postcode: str = Query(default=""),
+    state: str = Query(default=""),
+) -> dict[str, Any]:
+    """Auto-discover nearest schools, public transport, parks, shops & smart lot profile for ANY AU address."""
+    eng = get_engine()
+    st_code = state.strip().upper() if state else state_from_postcode_or_coords(postcode, lat, lon)
+    sub_profile = eng.resolve_suburb(suburb=suburb or None, postcode=postcode or None, state=st_code, lat=lat, lon=lon)
+    cbd_km, coast_km = estimate_cbd_and_coast_km(lat, lon, st_code)
+    enriched = await enrich_address_live(
+        lat=lat,
+        lon=lon,
+        state=st_code,
+        cbd_km=cbd_km,
+        coast_km=coast_km,
+        seifa_score=int(sub_profile["seifa_score"]),
+    )
+    return {
+        "suburb_profile": sub_profile,
+        **enriched,
+    }
 
 
 @app.get("/api/rba-history")
