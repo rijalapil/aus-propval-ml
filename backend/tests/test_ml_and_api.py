@@ -1,0 +1,122 @@
+"""Automated tests for AusPropVal AI ML pipeline, vision encoder, conformal bands & FastAPI."""
+
+from __future__ import annotations
+
+import io
+import json
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from backend.api.main import app
+from backend.ml.predictor import get_engine
+from backend.ml.vision import DEFAULT_ENCODER
+
+client = TestClient(app)
+
+
+def _sample_house_png_bytes(bright: bool = True) -> bytes:
+    """Create a deterministic RGB house-like test image."""
+    img = Image.new("RGB", (256, 256), color=(225, 232, 240) if bright else (68, 60, 56))
+    px = img.load()
+    # Add green garden strip + crisp white architectural facade
+    for y in range(180, 256):
+        for x in range(256):
+            px[x, y] = (72, 148, 82) if bright else (55, 65, 50)
+    for y in range(90, 180):
+        for x in range(50, 206):
+            px[x, y] = (238, 240, 242) if bright else (95, 82, 74)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_vision_encoder_scores_and_embedding() -> None:
+    bright_res = DEFAULT_ENCODER.encode_bytes(_sample_house_png_bytes(bright=True))
+    dim_res = DEFAULT_ENCODER.encode_bytes(_sample_house_png_bytes(bright=False))
+
+    assert len(bright_res.embedding) == 16
+    assert 20.0 <= bright_res.overall_visual_score <= 100.0
+    assert bright_res.overall_visual_score > dim_res.overall_visual_score
+
+
+def test_ml_model_metrics_and_all_eight_states() -> None:
+    eng = get_engine()
+    m = eng.metrics
+    assert m["dataset"]["states_covered"] == 8
+    assert len(m["model_benchmark"]) == 5
+    assert len(m["ablation_study"]) == 4
+    assert m["holdout_winner"]["mape_pct"] < 12.0
+    assert m["holdout_winner"]["r2"] > 0.90
+    assert 80.0 <= m["conformal_90"]["empirical_holdout_coverage_pct"] <= 97.0
+
+
+def test_api_health_suburbs_and_rba() -> None:
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    assert r.json()["states_covered"] == 8
+
+    s = client.get("/api/suburbs")
+    assert s.status_code == 200
+    states = {item["state"] for item in s.json()["suburbs"]}
+    assert states == {"NSW", "VIC", "QLD", "WA", "SA", "TAS", "ACT", "NT"}
+
+    rba = client.get("/api/rba-history")
+    assert rba.status_code == 200
+    assert len(rba.json()["history"]) >= 40
+
+
+def test_api_predict_json_and_rba_elasticity() -> None:
+    base_payload = {
+        "address": "24 Elara Blvd, Marsden Park NSW 2765",
+        "suburb": "Marsden Park",
+        "postcode": "2765",
+        "state": "NSW",
+        "property_type": "House",
+        "bedrooms": 4,
+        "bathrooms": 2,
+        "car_spaces": 2,
+        "land_sqm": 450,
+        "floor_sqm": 225,
+        "rba_cash_rate": 3.35,
+    }
+    res = client.post("/api/predict", json=base_payload)
+    assert res.status_code == 200
+    body = res.json()
+
+    val = body["valuation"]
+    assert val["interval_90_low_aud"] < val["predicted_price_aud"] < val["interval_90_high_aud"]
+    assert len(body["shap_waterfall"]) >= 5
+    assert len(body["rba_sensitivity_curve"]) == 8
+    assert len(body["comparable_sales"]) >= 3
+
+    # Lower RBA rate must predict a higher valuation than a high RBA rate on the sensitivity curve
+    low_rate_price = body["rba_sensitivity_curve"][0]["predicted_price_aud"]
+    high_rate_price = body["rba_sensitivity_curve"][-1]["predicted_price_aud"]
+    assert low_rate_price > high_rate_price
+
+
+def test_api_multimodal_predict_with_house_image() -> None:
+    payload = {
+        "address": "62 Domain Rd, South Yarra VIC 3141",
+        "suburb": "South Yarra",
+        "postcode": "3141",
+        "state": "VIC",
+        "property_type": "House",
+        "bedrooms": 4,
+        "bathrooms": 3,
+        "car_spaces": 2,
+        "land_sqm": 420,
+        "floor_sqm": 240,
+        "renovated": True,
+    }
+    res = client.post(
+        "/api/predict-with-image",
+        data={"payload": json.dumps(payload)},
+        files={"image": ("house.png", _sample_house_png_bytes(bright=True), "image/png")},
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["visual_analysis"] is not None
+    assert body["visual_analysis"]["overall_visual_score"] > 50.0
+    assert "visual_value_impact_aud" in body["visual_analysis"]

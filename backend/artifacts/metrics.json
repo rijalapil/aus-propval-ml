@@ -1,0 +1,212 @@
+{
+  "best_model": "Hybrid HistGB",
+  "dataset": {
+    "total_sales": 18000,
+    "states_covered": 8,
+    "suburbs_covered": 40,
+    "train_sales_2016_2023": 11483,
+    "calibration_sales_2024": 2036,
+    "holdout_test_sales_2025_2026": 4481,
+    "n_features": 58
+  },
+  "holdout_winner": {
+    "model": "Hybrid HistGB",
+    "r2": 0.9721,
+    "r2_log": 0.9769,
+    "mape_pct": 7.9,
+    "mae_aud": 101036.0,
+    "median_ae_aud": 60623.0,
+    "rmse_aud": 163700.0,
+    "train_time_ms": 2569.3
+  },
+  "conformal_90": {
+    "target_coverage_pct": 90.0,
+    "empirical_holdout_coverage_pct": 91.1,
+    "log_half_width": 0.1666,
+    "approx_pct_band": 18.1
+  },
+  "model_benchmark": [
+    {
+      "model": "Hybrid HistGB",
+      "r2": 0.9721,
+      "r2_log": 0.9769,
+      "mape_pct": 7.9,
+      "mae_aud": 101036.0,
+      "median_ae_aud": 60623.0,
+      "rmse_aud": 163700.0,
+      "train_time_ms": 2569.3
+    },
+    {
+      "model": "Hybrid LightGBM",
+      "r2": 0.971,
+      "r2_log": 0.9764,
+      "mape_pct": 8.04,
+      "mae_aud": 103181.0,
+      "median_ae_aud": 61575.0,
+      "rmse_aud": 166983.0,
+      "train_time_ms": 1694.0
+    },
+    {
+      "model": "Hybrid XGBoost",
+      "r2": 0.971,
+      "r2_log": 0.9763,
+      "mape_pct": 8.06,
+      "mae_aud": 103201.0,
+      "median_ae_aud": 62019.0,
+      "rmse_aud": 166864.0,
+      "train_time_ms": 2338.3
+    },
+    {
+      "model": "Pure RandomForest",
+      "r2": 0.9078,
+      "r2_log": 0.9278,
+      "mape_pct": 12.98,
+      "mae_aud": 177853.0,
+      "median_ae_aud": 102735.0,
+      "rmse_aud": 297587.0,
+      "train_time_ms": 20736.6
+    },
+    {
+      "model": "Ridge Baseline",
+      "r2": 0.8987,
+      "r2_log": 0.9053,
+      "mape_pct": 15.42,
+      "mae_aud": 199262.0,
+      "median_ae_aud": 126883.0,
+      "rmse_aud": 311923.0,
+      "train_time_ms": 9.8
+    }
+  ],
+  "ablation_study": [
+    {
+      "stage": "Property Only",
+      "n_features": 29,
+      "r2": 0.9513,
+      "r2_log": 0.9613,
+      "mape_pct": 10.95,
+      "mae_aud": 135852.0,
+      "median_ae_aud": 83046.0,
+      "rmse_aud": 216244.0
+    },
+    {
+      "stage": "+ Suburb Buyer/Seller Behaviour",
+      "n_features": 35,
+      "r2": 0.9609,
+      "r2_log": 0.9663,
+      "mape_pct": 9.97,
+      "mae_aud": 123074.0,
+      "median_ae_aud": 77175.0,
+      "rmse_aud": 193729.0
+    },
+    {
+      "stage": "+ RBA Cash Rate & Macro",
+      "n_features": 41,
+      "r2": 0.9703,
+      "r2_log": 0.9755,
+      "mape_pct": 8.18,
+      "mae_aud": 104902.0,
+      "median_ae_aud": 63632.0,
+      "rmse_aud": 168848.0
+    },
+    {
+      "stage": "+ House Photo Vision (Full Multimodal)",
+      "n_features": 58,
+      "r2": 0.9706,
+      "r2_log": 0.9758,
+      "mape_pct": 8.11,
+      "mae_aud": 104070.0,
+      "median_ae_aud": 62594.0,
+      "rmse_aud": 168111.0
+    }
+  ],
+  "per_state_holdout": [
+    {
+      "state": "ACT",
+      "test_sales": 334,
+      "median_sold_aud": 1003500,
+      "r2": 0.941,
+      "r2_log": 0.9532,
+      "mape_pct": 8.92,
+      "mae_aud": 94474.0,
+      "median_ae_aud": 71563.0,
+      "rmse_aud": 128239.0
+    },
+    {
+      "state": "NSW",
+      "test_sales": 892,
+      "median_sold_aud": 1283000,
+      "r2": 0.9767,
+      "r2_log": 0.9805,
+      "mape_pct": 6.92,
+      "mae_aud": 124149.0,
+      "median_ae_aud": 73335.0,
+      "rmse_aud": 187326.0
+    },
+    {
+      "state": "NT",
+      "test_sales": 327,
+      "median_sold_aud": 547000,
+      "r2": 0.9481,
+      "r2_log": 0.9512,
+      "mape_pct": 6.75,
+      "mae_aud": 38282.0,
+      "median_ae_aud": 30031.0,
+      "rmse_aud": 50290.0
+    },
+    {
+      "state": "QLD",
+      "test_sales": 675,
+      "median_sold_aud": 918000,
+      "r2": 0.9653,
+      "r2_log": 0.9701,
+      "mape_pct": 8.06,
+      "mae_aud": 98260.0,
+      "median_ae_aud": 63047.0,
+      "rmse_aud": 147544.0
+    },
+    {
+      "state": "SA",
+      "test_sales": 463,
+      "median_sold_aud": 911000,
+      "r2": 0.9557,
+      "r2_log": 0.9644,
+      "mape_pct": 7.54,
+      "mae_aud": 77202.0,
+      "median_ae_aud": 55986.0,
+      "rmse_aud": 105900.0
+    },
+    {
+      "state": "TAS",
+      "test_sales": 314,
+      "median_sold_aud": 598000,
+      "r2": 0.9702,
+      "r2_log": 0.9709,
+      "mape_pct": 7.12,
+      "mae_aud": 52946.0,
+      "median_ae_aud": 37975.0,
+      "rmse_aud": 73826.0
+    },
+    {
+      "state": "VIC",
+      "test_sales": 895,
+      "median_sold_aud": 832000,
+      "r2": 0.963,
+      "r2_log": 0.9747,
+      "mape_pct": 9.16,
+      "mae_aud": 118926.0,
+      "median_ae_aud": 67879.0,
+      "rmse_aud": 201068.0
+    },
+    {
+      "state": "WA",
+      "test_sales": 581,
+      "median_sold_aud": 1094000,
+      "r2": 0.9678,
+      "r2_log": 0.9743,
+      "mape_pct": 8.06,
+      "mae_aud": 125292.0,
+      "median_ae_aud": 68542.0,
+      "rmse_aud": 206093.0
+    }
+  ]
+}

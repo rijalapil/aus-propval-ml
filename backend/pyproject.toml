@@ -1,0 +1,9 @@
+[project]
+name = "aus-propval-ml"
+version = "1.0.0"
+description = "All-Australia Multimodal Real Estate Valuation & RBA Sensitivity ML Platform"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
