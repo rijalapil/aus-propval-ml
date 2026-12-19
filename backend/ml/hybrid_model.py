@@ -42,16 +42,27 @@ class HybridMacroResidualRegressor(BaseEstimator, RegressorMixin):
             cols.append(X["housing_credit_yoy"].to_numpy(dtype=np.float64).reshape(-1, 1))
         return np.hstack(cols)
 
+    MACRO_ONLY_COLS = ("sale_year", "rba_cash_rate", "rba_cash_rate_lag6m", "mortgage_rate", "cpi_yoy", "housing_credit_yoy")
+
+    def _tree_view(self, X: pd.DataFrame) -> pd.DataFrame:
+        # Zero out macro-temporal columns in the residual tree so Ridge cleanly owns time/RBA extrapolation
+        # without double-counting rate shocks or overfitting historical year buckets.
+        Xt = X.copy()
+        for col in self.MACRO_ONLY_COLS:
+            if col in Xt.columns:
+                Xt[col] = 0.0
+        return Xt
+
     def fit(self, X: pd.DataFrame, y: np.ndarray) -> "HybridMacroResidualRegressor":
         self.feature_cols_ = list(X.columns)
         M = self._build_macro_matrix(X)
         self.trend_model_ = Pipeline([("scaler", StandardScaler()), ("ridge", Ridge(alpha=self.alpha))])
         self.trend_model_.fit(M, y)
         residuals = y - self.trend_model_.predict(M)
-        self.tree_estimator.fit(X, residuals)
+        self.tree_estimator.fit(self._tree_view(X), residuals)
         return self
 
     def predict(self, X: pd.DataFrame) -> np.ndarray:
         assert self.trend_model_ is not None
         M = self._build_macro_matrix(X)
-        return self.trend_model_.predict(M) + self.tree_estimator.predict(X)
+        return self.trend_model_.predict(M) + self.tree_estimator.predict(self._tree_view(X))

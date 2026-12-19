@@ -1,26 +1,38 @@
-"""All-Australia Address Intelligence: live geocoding, nearest schools/transit/parks/amenities & spatial pricing."""
+"""All-Australia Address Intelligence: multi-stage geocoding, urban-ring IDW pricing & live OSM amenities."""
 
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 import httpx
 import numpy as np
 
-# All 8 Australian State & Territory Capital CBDs + major coastal reference anchors
+# All 8 Australian State & Territory Capital CBDs + realistic 2026 metro median house baselines
 AU_CAPITALS: dict[str, tuple[float, float, str, float]] = {
-    "NSW": (-33.8688, 151.2093, "Sydney", 1450000.0),
-    "VIC": (-37.8136, 144.9631, "Melbourne", 960000.0),
-    "QLD": (-27.4698, 153.0251, "Brisbane", 940000.0),
-    "WA": (-31.9505, 115.8605, "Perth", 820000.0),
-    "SA": (-34.9285, 138.6007, "Adelaide", 830000.0),
-    "TAS": (-42.8821, 147.3272, "Hobart", 710000.0),
-    "ACT": (-35.2809, 149.1300, "Canberra", 970000.0),
-    "NT": (-12.4634, 130.8456, "Darwin", 600000.0),
+    "NSW": (-33.8688, 151.2093, "Sydney", 1420000.0),
+    "VIC": (-37.8136, 144.9631, "Melbourne", 910000.0),
+    "QLD": (-27.4698, 153.0251, "Brisbane", 930000.0),
+    "WA": (-31.9505, 115.8605, "Perth", 815000.0),
+    "SA": (-34.9285, 138.6007, "Adelaide", 825000.0),
+    "TAS": (-42.8821, 147.3272, "Hobart", 695000.0),
+    "ACT": (-35.2809, 149.1300, "Canberra", 950000.0),
+    "NT": (-12.4634, 130.8456, "Darwin", 590000.0),
 }
 
-# Major Australian coastline anchor points for fast all-Australia coast-distance estimation
+# Realistic outer-ring & regional anchor floor/ceiling curves by state
+STATE_OUTER_RING_MEDIAN: dict[str, float] = {
+    "NSW": 1050000.0,
+    "VIC": 710000.0,
+    "QLD": 780000.0,
+    "WA": 690000.0,
+    "SA": 695000.0,
+    "TAS": 585000.0,
+    "ACT": 860000.0,
+    "NT": 530000.0,
+}
+
 AU_COAST_ANCHORS: tuple[tuple[float, float], ...] = (
     (-33.89, 151.28), (-32.93, 151.78), (-34.43, 150.90), (-28.64, 153.61),
     (-28.02, 153.43), (-27.40, 153.16), (-26.65, 153.10), (-21.14, 149.20),
@@ -58,7 +70,6 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def state_from_postcode_or_coords(postcode: str | None, lat: float | None, lon: float | None) -> str:
-    """Infer Australian state/territory from 4-digit postcode or nearest capital coordinates."""
     if postcode:
         p = str(postcode).strip()
         if p.isdigit() and len(p) == 4:
@@ -87,6 +98,109 @@ def state_from_postcode_or_coords(postcode: str | None, lat: float | None, lon: 
     return "NSW"
 
 
+def extract_suburb_fallback_query(raw_query: str) -> str | None:
+    """Extract the suburb/state/postcode tail from a free-text street address.
+
+    Example: '36 simmantal street, wollert vic' -> 'wollert vic'
+             '12 main road ballarat 3350' -> 'ballarat 3350'
+    """
+    q = raw_query.strip()
+    if "," in q:
+        tail = q.split(",", 1)[1].strip()
+        if len(tail) >= 3:
+            return tail
+    # Strip leading house number + street name + street suffix if no comma
+    m = re.search(
+        r"\b(?:st|street|rd|road|ave|avenue|dr|drive|ct|court|cl|close|pl|place|ln|lane|tce|terrace|blvd|boulevard|pde|parade|cres|crescent|way|hwy|highway)\b[\s,]+(.+)$",
+        q,
+        flags=re.IGNORECASE,
+    )
+    if m and len(m.group(1).strip()) >= 3:
+        return m.group(1).strip()
+    # Last 2–3 tokens as final fallback
+    tokens = q.split()
+    if len(tokens) >= 3:
+        return " ".join(tokens[-2:])
+    return None
+
+
+async def geocode_australian_query(q: str) -> list[dict[str, Any]]:
+    """Multi-stage live OpenStreetMap Nominatim geocoder for ANY Australian street address.
+
+    Stage 1: Exact street-level search across Australia.
+    Stage 2: If street has a typo or is a brand-new estate not yet in OSM, automatically
+             geocodes the suburb/state/postcode tail while preserving the user's street label!
+    """
+    results: list[dict[str, Any]] = []
+
+    async def _query_nominatim(search_text: str, limit: int = 6) -> list[dict[str, Any]]:
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "q": f"{search_text}, Australia",
+                        "format": "jsonv2",
+                        "addressdetails": 1,
+                        "countrycodes": "au",
+                        "limit": limit,
+                    },
+                    headers={"User-Agent": "AusPropValAI/2.1"},
+                )
+                if resp.status_code == 200:
+                    return resp.json()
+        except Exception:
+            pass
+        return []
+
+    def _parse_item(item: dict[str, Any], override_label: str | None = None, src: str = "nominatim_au") -> dict[str, Any]:
+        addr = item.get("address", {})
+        lat_v, lon_v = float(item["lat"]), float(item["lon"])
+        pc = str(addr.get("postcode", ""))
+        st_code = STATE_NAME_TO_CODE.get(
+            addr.get("state", ""), state_from_postcode_or_coords(pc, lat_v, lon_v)
+        )
+        sub_name = (
+            addr.get("suburb")
+            or addr.get("town")
+            or addr.get("village")
+            or addr.get("city_district")
+            or addr.get("city")
+            or q
+        )
+        clean_label = override_label or item.get("display_name", q).replace(", Australia", "")
+        return {
+            "label": clean_label,
+            "suburb": sub_name,
+            "postcode": pc,
+            "state": st_code,
+            "city": addr.get("city") or sub_name,
+            "lat": lat_v,
+            "lon": lon_v,
+            "source": src,
+        }
+
+    # Stage 1: Exact address search
+    raw_hits = await _query_nominatim(q, limit=6)
+    for item in raw_hits:
+        results.append(_parse_item(item, src="nominatim_au"))
+
+    # Stage 2: Suburb/postcode fallback if exact street search had no hits (e.g. street typo or new estate!)
+    if not results:
+        tail = extract_suburb_fallback_query(q)
+        if tail and tail.lower() != q.lower():
+            tail_hits = await _query_nominatim(tail, limit=4)
+            for item in tail_hits:
+                parsed = _parse_item(item, src="nominatim_suburb_match")
+                # Preserve the user's entered street address + append verified suburb/state/postcode
+                street_part = q.split(",")[0].strip().title()
+                pc_suffix = f" {parsed['postcode']}" if parsed["postcode"] else ""
+                parsed["label"] = f"{street_part}, {parsed['suburb']} {parsed['state']}{pc_suffix}"
+                results.append(parsed)
+
+    return results
+
+
 def estimate_cbd_and_coast_km(lat: float, lon: float, state: str) -> tuple[float, float]:
     cap_lat, cap_lon, _, _ = AU_CAPITALS.get(state, AU_CAPITALS["NSW"])
     cbd_km = round(haversine_km(lat, lon, cap_lat, cap_lon), 1)
@@ -104,11 +218,9 @@ def synthesize_suburb_profile(
 ) -> dict[str, Any]:
     """Interpolate realistic Australian suburb market profile for ANY address nationwide.
 
-    Uses Inverse-Distance Weighting (IDW) over same-state known suburbs blended with
-    geographic CBD/coast distance decay so every postcode in Australia produces realistic
-    median baselines and buyer/seller behaviour metrics.
+    Uses urban-ring filtering + sharp local K-nearest IDW (p=3.5) so high-end inner-city
+    suburbs (e.g., $3.25M Brighton) NEVER contaminate outer-growth corridors (e.g., $715k Wollert).
     """
-    # Exact match check first
     for s in known_suburbs:
         if postcode and s["postcode"] == postcode:
             return s
@@ -118,30 +230,38 @@ def synthesize_suburb_profile(
     cbd_km, coast_km = estimate_cbd_and_coast_km(lat, lon, state)
     same_state = [s for s in known_suburbs if s["state"] == state] or known_suburbs
 
-    # Inverse-distance weighting across nearby same-state benchmarks
-    dists = np.array([max(haversine_km(lat, lon, s["lat"], s["lon"]), 0.5) for s in same_state], dtype=np.float64)
-    nearest_km = float(np.min(dists))
-    weights = 1.0 / np.power(dists, 1.8)
+    # Filter to same urban ring first (prevents inner-city mansions inflating outer suburbs!)
+    ring_matches = [s for s in same_state if abs(float(s["cbd_km"]) - cbd_km) <= 14.0]
+    pool = ring_matches if ring_matches else same_state
+
+    # Sharp local IDW over top-3 closest ring-matched suburbs
+    ranked = sorted(pool, key=lambda s: haversine_km(lat, lon, s["lat"], s["lon"]))[:3]
+    dists = np.array([max(haversine_km(lat, lon, s["lat"], s["lon"]), 0.5) for s in ranked], dtype=np.float64)
+    nearest_km = float(dists[0])
+    weights = 1.0 / np.power(dists, 3.5)
     weights /= weights.sum()
 
     def _wavg(key: str) -> float:
-        return float(np.sum([w * float(s[key]) for w, s in zip(weights, same_state)]))
+        return float(np.sum([w * float(s[key]) for w, s in zip(weights, ranked)]))
 
-    # Adjust baseline median smoothly for regional / outer-ring distance from capital CBD
     raw_house = _wavg("median_house")
     raw_unit = _wavg("median_unit")
-    if nearest_km > 12.0:
-        cap_base = AU_CAPITALS.get(state, AU_CAPITALS["NSW"])[3]
-        dist_factor = float(np.clip(1.22 * np.exp(-0.015 * min(cbd_km, 80.0)) + (0.14 if coast_km < 3.0 else 0.0), 0.52, 1.45))
-        med_house = round((0.45 * raw_house + 0.55 * cap_base * dist_factor) / 5000.0) * 5000.0
-        med_unit = round((0.45 * raw_unit + 0.55 * cap_base * 0.58 * dist_factor) / 5000.0) * 5000.0
+
+    # Regional / distant towns (>20km from closest benchmark) blend smoothly toward regional curve
+    if nearest_km > 20.0:
+        outer_base = STATE_OUTER_RING_MEDIAN.get(state, 720_000.0)
+        dist_factor = float(
+            np.clip(1.05 * np.exp(-0.005 * max(cbd_km - 25.0, 0.0)) + (0.12 if coast_km < 3.0 else 0.0), 0.58, 1.20)
+        )
+        med_house = round((0.40 * raw_house + 0.60 * outer_base * dist_factor) / 5000.0) * 5000.0
+        med_unit = round((0.40 * raw_unit + 0.60 * outer_base * 0.64 * dist_factor) / 5000.0) * 5000.0
     else:
         med_house = round(raw_house / 5000.0) * 5000.0
         med_unit = round(raw_unit / 5000.0) * 5000.0
 
     return {
         "suburb": suburb or f"Postcode {postcode}",
-        "postcode": postcode or "2000",
+        "postcode": postcode or "3000",
         "state": state,
         "city": AU_CAPITALS.get(state, AU_CAPITALS["NSW"])[2],
         "lat": lat,
@@ -170,12 +290,7 @@ async def enrich_address_live(
     coast_km: float,
     seifa_score: int,
 ) -> dict[str, Any]:
-    """Query live OpenStreetMap Overpass around ANY Australian address for real distances & lot hints.
-
-    Finds nearest school, public transport stop/station, park, and retail/grocery amenity within 2.5km,
-    plus estimates street frontage, land size, and building era when Overpass is reachable.
-    Falls back cleanly to geographically calibrated defaults if Overpass is offline/rate-limited.
-    """
+    """Query live OpenStreetMap Overpass around ANY Australian address for real nearby amenities."""
     nearest: dict[str, dict[str, Any]] = {}
     source = "geospatial_model"
 
@@ -198,7 +313,7 @@ async def enrich_address_live(
                 resp = await client.post(
                     url,
                     data={"data": query},
-                    headers={"User-Agent": "AusPropValAI/2.0"},
+                    headers={"User-Agent": "AusPropValAI/2.1"},
                 )
                 if resp.status_code != 200:
                     continue
@@ -234,31 +349,25 @@ async def enrich_address_live(
     park_km = nearest.get("park", {}).get("distance_km", round(min(1.8, max(0.20, 0.35 + cbd_km * 0.015)), 2))
     amenity_km = nearest.get("amenity", {}).get("distance_km", round(min(2.4, max(0.20, 0.45 + cbd_km * 0.022)), 2))
 
-    # Compute 0..100 Walkability & Amenity Access Score
     walkability = int(
         np.clip(
-            100.0
-            - transit_km * 14.0
-            - amenity_km * 16.0
-            - school_km * 8.0
-            - park_km * 10.0,
+            100.0 - transit_km * 14.0 - amenity_km * 16.0 - school_km * 8.0 - park_km * 10.0,
             24,
             98,
         )
     )
 
-    # Smart default property profile tailored to urban ring (CBD vs middle-ring vs outer growth)
     if cbd_km < 3.5:
         prop_type, beds, baths, cars, land_sqm, floor_sqm, frontage_m, built_year = (
             "Townhouse", 3, 2, 1, 210.0, 155.0, 7.5, 1998
         )
-    elif cbd_km < 15.0:
+    elif cbd_km < 16.0:
         prop_type, beds, baths, cars, land_sqm, floor_sqm, frontage_m, built_year = (
-            "House", 4, 2, 2, 520.0, 215.0, 15.2, 1995
+            "House", 3, 2, 2, 480.0, 185.0, 14.5, 1996
         )
     else:
         prop_type, beds, baths, cars, land_sqm, floor_sqm, frontage_m, built_year = (
-            "House", 4, 2, 2, 460.0, 230.0, 14.5, 2016
+            "House", 4, 2, 2, 400.0, 195.0, 12.5, 2018
         )
 
     school_rating = round(float(np.clip(6.2 + (seifa_score - 1000) / 48.0, 4.5, 9.6)), 1)

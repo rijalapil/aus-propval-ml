@@ -64,15 +64,15 @@ def build_national_dataset(n_sales: int = 18000, seed: int = 42) -> pd.DataFrame
         "WA": -0.018,
         "NT": -0.025,
     }
-    # State post-2020 structural growth trajectory (e.g., WA/QLD/SA surge vs VIC/TAS consolidation)
+    # State post-2020 structural growth trajectory (VIC dampened by land-tax & high outer-ring supply)
     state_post2020_drift = {
-        "NSW": 0.055,
-        "VIC": 0.028,
+        "NSW": 0.052,
+        "VIC": 0.014,
         "QLD": 0.088,
         "WA": 0.105,
         "SA": 0.084,
-        "TAS": 0.038,
-        "ACT": 0.045,
+        "TAS": 0.025,
+        "ACT": 0.032,
         "NT": 0.042,
     }
 
@@ -100,9 +100,9 @@ def build_national_dataset(n_sales: int = 18000, seed: int = 42) -> pd.DataFrame
             beds = int(rng.choice([2, 3, 4, 5, 6], p=[0.07, 0.34, 0.40, 0.15, 0.04]))
             baths = int(np.clip(round(beds * 0.52 + rng.normal(0, 0.45)), 1, 5))
             cars = int(np.clip(round(1.6 + beds * 0.18 + rng.normal(0, 0.6)), 0, 5))
-            base_land = 360 if sub["cbd_km"] < 6 else (540 if sub["cbd_km"] < 20 else 650)
-            land_sqm = float(np.clip(rng.lognormal(np.log(base_land), 0.34), 160, 2200))
-            floor_sqm = float(np.clip(95 + beds * 34 + rng.normal(0, 24), 85, 520))
+            base_land = 340 if sub["cbd_km"] < 6 else (480 if sub["cbd_km"] < 20 else 440)
+            land_sqm = float(np.clip(rng.lognormal(np.log(base_land), 0.30), 160, 2000))
+            floor_sqm = float(np.clip(95 + beds * 30 + rng.normal(0, 20), 85, 480))
             base_med = float(sub["median_house"])
         elif ptype == "Townhouse":
             beds = int(rng.choice([2, 3, 4], p=[0.22, 0.58, 0.20]))
@@ -153,15 +153,16 @@ def build_national_dataset(n_sales: int = 18000, seed: int = 42) -> pd.DataFrame
         clearance = float(np.clip(sub["clearance_rate"] - rate_shock * 0.032 + rng.normal(0, 0.035), 0.38, 0.92))
         vendor_disc = float(np.clip(sub["vendor_discount_pct"] - rate_shock * 0.45 + rng.normal(0, 0.6), -11.0, 1.5))
 
-        # Visual condition score (drives multimodal 16-D image embedding!)
+        # Visual condition score: near-new homes (<=10 yrs) naturally score modern even if not 'renovated'
+        modern_bonus = 11.0 if (renovated or building_age <= 10) else -3.5
         visual_score = float(
             np.clip(
-                60.0
-                + (14.5 if renovated else -4.0)
-                - min(building_age, 50) * 0.22
-                + (5.5 if has_pool else 0.0)
-                + (sub["seifa_score"] - 1020) * 0.06
-                + rng.normal(0, 7.5),
+                62.0
+                + modern_bonus
+                - max(0, min(building_age - 10, 45)) * 0.22
+                + (5.0 if has_pool else 0.0)
+                + (sub["seifa_score"] - 1020) * 0.05
+                + rng.normal(0, 6.5),
                 28.0,
                 97.0,
             )
@@ -178,27 +179,27 @@ def build_national_dataset(n_sales: int = 18000, seed: int = 42) -> pd.DataFrame
         log_price += t_from_2025 * drift
         # RBA lagged cash rate & mortgage rate elasticity
         log_price += (cash_rate_lag6m - 3.6) * rate_beta
-        log_price += (credit_yoy - 5.5) * 0.011
-        # Property structural hedonic contributions
-        bed_ref = 3.5 if ptype == "House" else (3.0 if ptype == "Townhouse" else 2.0)
-        log_price += (beds - bed_ref) * 0.115
-        log_price += (baths - 1.8) * 0.065
-        log_price += (cars - 1.5) * 0.032
+        log_price += (credit_yoy - 5.5) * 0.009
+        # Property structural hedonic contributions (centered cleanly on typical Australian homes)
+        bed_ref = 3.7 if ptype == "House" else (3.0 if ptype == "Townhouse" else 2.0)
+        log_price += (beds - bed_ref) * 0.088
+        log_price += (baths - 1.9) * 0.048
+        log_price += (cars - 1.7) * 0.025
         if ptype != "Apartment":
-            log_price += 0.22 * np.log(max(land_sqm, 120.0) / 480.0)
-            log_price += 0.038 * np.log(max(frontage_m, 5.0) / 14.0)
-        log_price += 0.28 * np.log(max(floor_sqm, 45.0) / (180.0 if ptype == "House" else 95.0))
-        log_price += 0.055 * has_pool + 0.018 * has_solar + 0.065 * renovated
-        log_price -= min(building_age, 45) * 0.0018
+            log_price += 0.145 * np.log(max(land_sqm, 120.0) / 440.0)
+            log_price += 0.028 * np.log(max(frontage_m, 5.0) / 14.0)
+        log_price += 0.185 * np.log(max(floor_sqm, 45.0) / (190.0 if ptype == "House" else 95.0))
+        log_price += 0.048 * has_pool + 0.015 * has_solar + (0.042 if (renovated and building_age > 12) else 0.0)
+        log_price -= max(0, min(building_age - 8, 40)) * 0.0014
         # Heritage charm bump for inner-city character homes >75 yrs old
         if building_age > 75 and sub["cbd_km"] < 8.0 and ptype == "House":
             log_price += 0.085
-        log_price += (school_rating - 7.0) * 0.028
-        log_price -= np.log1p(station_km) * 0.032
-        log_price -= np.log1p(school_km) * 0.018
-        log_price -= np.log1p(amenity_km) * 0.022
-        log_price -= np.log1p(park_km) * 0.014
-        log_price += ((walkability_score - 65.0) / 100.0) * 0.045
+        log_price += (school_rating - 7.0) * 0.026
+        log_price -= (np.log1p(station_km) - np.log1p(1.6)) * 0.030
+        log_price -= (np.log1p(school_km) - np.log1p(0.85)) * 0.018
+        log_price -= (np.log1p(amenity_km) - np.log1p(0.75)) * 0.020
+        log_price -= (np.log1p(park_km) - np.log1p(0.55)) * 0.014
+        log_price += ((walkability_score - 65.0) / 100.0) * 0.042
         # Suburb buyer/seller demand-supply pressure
         log_price += (buyer_demand - sub["buyer_demand_idx"]) * 0.0038
         log_price -= (seller_supply - sub["seller_supply_idx"]) * 0.0026

@@ -153,13 +153,6 @@ class ValuationEngine:
         clearance = float(np.clip(payload.get("clearance_rate", sub["clearance_rate"]) - rate_delta * 0.03, 0.38, 0.92))
         vendor_disc = float(np.clip(sub["vendor_discount_pct"] - rate_delta * 0.4, -11.0, 1.5))
 
-        if visual is not None:
-            v_score = visual.overall_visual_score
-            v_emb = np.array(visual.embedding, dtype=np.float32)
-        else:
-            v_score = float(payload.get("visual_condition_score", 72.0 if payload.get("renovated") else 60.0))
-            v_emb = embedding_from_condition_score(v_score)
-
         sale_year = int(payload.get("sale_year", 2026))
         if payload.get("built_year") is not None:
             built_year = int(payload["built_year"])
@@ -167,6 +160,14 @@ class ValuationEngine:
         else:
             building_age = int(payload.get("building_age_yrs", 18))
             built_year = max(1900, sale_year - building_age)
+
+        if visual is not None:
+            v_score = visual.overall_visual_score
+            v_emb = np.array(visual.embedding, dtype=np.float32)
+        else:
+            default_vis = 72.0 if (payload.get("renovated") or building_age <= 10) else 60.0
+            v_score = float(payload.get("visual_condition_score", default_vis))
+            v_emb = embedding_from_condition_score(v_score)
 
         land_sqm = float(0.0 if ptype == "Apartment" else payload.get("land_sqm", 520.0))
         frontage_m = float(

@@ -247,11 +247,19 @@ export default function HomePage() {
 
   const handleSearchSubmit = async () => {
     setShowDropdown(false);
-    const hits = await searchAddresses(searchQuery);
-    if (hits.length > 0) {
-      handleSelectAddress(hits[0]);
-    } else {
-      executeValuation({ ...payload, address: searchQuery }, imageFile);
+    setError(null);
+    setEnriching(true);
+    try {
+      const hits = await searchAddresses(searchQuery);
+      if (hits.length > 0) {
+        await handleSelectAddress(hits[0]);
+      } else {
+        setError(
+          `Could not locate "${searchQuery}" in Australia. Try including the suburb and state (e.g., "36 Simmental St, Wollert VIC 3750").`
+        );
+      }
+    } finally {
+      setEnriching(false);
     }
   };
 

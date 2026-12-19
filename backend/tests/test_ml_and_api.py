@@ -123,14 +123,42 @@ def test_api_multimodal_predict_with_house_image() -> None:
 
 
 def test_any_australian_address_interpolation_and_enrichment() -> None:
-    # Ballarat VIC 3350 is NOT in the 40 curated suburbs — must interpolate smoothly nationwide!
+    # 1. Realistic check on small Wollert VIC 3750 house (must stay ~$560k-$790k, never $1.4M!)
+    wollert = client.post(
+        "/api/predict",
+        json={
+            "address": "36 Simmental St, Wollert VIC 3750",
+            "suburb": "Wollert",
+            "postcode": "3750",
+            "state": "VIC",
+            "lat": -37.5945,
+            "lon": 145.0345,
+            "property_type": "House",
+            "bedrooms": 3,
+            "bathrooms": 2,
+            "car_spaces": 1,
+            "land_sqm": 350,
+            "frontage_m": 12.0,
+            "floor_sqm": 160,
+            "built_year": 2020,
+            "renovated": False,
+            "has_pool": False,
+            "rba_cash_rate": 4.35,
+        },
+    )
+    assert wollert.status_code == 200
+    w_price = wollert.json()["valuation"]["predicted_price_aud"]
+    assert 550_000 <= w_price <= 795_000, f"Wollert small house price unrealistic: ${w_price:,}"
+
+    # 2. Truly unlisted regional town (Bendigo VIC 3550) must interpolate realistically via urban-ring IDW!
     enrich = client.get(
         "/api/address/enrich",
-        params={"lat": -37.5622, "lon": 143.8503, "suburb": "Ballarat", "postcode": "3350", "state": "VIC"},
+        params={"lat": -36.7570, "lon": 144.2794, "suburb": "Bendigo", "postcode": "3550", "state": "VIC"},
     )
     assert enrich.status_code == 200
     edata = enrich.json()
     assert edata["suburb_profile"]["state"] == "VIC"
+    assert edata["suburb_profile"]["median_house"] < 850_000
     assert edata["suggested_property"]["frontage_m"] > 0
     assert 1900 <= edata["suggested_property"]["built_year"] <= 2026
     assert 10 <= edata["walkability_score"] <= 100
@@ -138,27 +166,23 @@ def test_any_australian_address_interpolation_and_enrichment() -> None:
     val = client.post(
         "/api/predict",
         json={
-            "address": "15 Sturt St, Ballarat Central VIC 3350",
-            "suburb": "Ballarat Central",
-            "postcode": "3350",
+            "address": "15 Pall Mall, Bendigo VIC 3550",
+            "suburb": "Bendigo",
+            "postcode": "3550",
             "state": "VIC",
-            "lat": -37.5622,
-            "lon": 143.8503,
+            "lat": -36.7570,
+            "lon": 144.2794,
             "property_type": "House",
-            "bedrooms": 4,
+            "bedrooms": 3,
             "bathrooms": 2,
             "car_spaces": 2,
-            "land_sqm": 620,
-            "frontage_m": 18.5,
-            "floor_sqm": 220,
+            "land_sqm": 550,
+            "frontage_m": 16.0,
+            "floor_sqm": 180,
             "built_year": 2012,
-            "station_km": 1.1,
-            "school_km": 0.6,
-            "park_km": 0.4,
-            "amenity_km": 0.5,
-            "walkability_score": 82,
         },
     )
     assert val.status_code == 200
-    assert val.json()["valuation"]["predicted_price_aud"] > 300_000
+    b_price = val.json()["valuation"]["predicted_price_aud"]
+    assert 420_000 <= b_price <= 820_000, f"Bendigo regional house price unrealistic: ${b_price:,}"
 
