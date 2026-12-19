@@ -155,11 +155,12 @@ export default function HomePage() {
       state: SuburbItem["state"],
       lat: number,
       lon: number,
-      activeImg: File | null
+      activeImg: File | null,
+      isUnit: boolean = false
     ) => {
       setEnriching(true);
       try {
-        const en = await enrichAddress({ lat, lon, suburb, postcode, state });
+        const en = await enrichAddress({ lat, lon, suburb, postcode, state, is_unit: isUnit });
         setEnrichment(en);
         const sp = en.suggested_property;
         const nextPayload: PredictPayload = {
@@ -242,7 +243,7 @@ export default function HomePage() {
   const handleSelectAddress = (a: AddressSuggestion) => {
     setSearchQuery(a.label);
     setShowDropdown(false);
-    enrichAndValuate(a.label, a.suburb, a.postcode, a.state, a.lat, a.lon, imageFile);
+    enrichAndValuate(a.label, a.suburb, a.postcode, a.state, a.lat, a.lon, imageFile, Boolean(a.is_unit));
   };
 
   const handleSearchSubmit = async () => {

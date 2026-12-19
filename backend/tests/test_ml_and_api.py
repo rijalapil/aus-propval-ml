@@ -9,6 +9,13 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend.api.main import app
+from backend.ml.address_intel import (
+    _extract_hint_state_and_postcode,
+    _extract_hint_suburb,
+    extract_suburb_fallback_query,
+    normalize_au_address_query,
+    state_from_postcode_or_coords,
+)
 from backend.ml.predictor import get_engine
 from backend.ml.vision import DEFAULT_ENCODER
 
@@ -185,4 +192,54 @@ def test_any_australian_address_interpolation_and_enrichment() -> None:
     assert val.status_code == 200
     b_price = val.json()["valuation"]["predicted_price_aud"]
     assert 420_000 <= b_price <= 820_000, f"Bendigo regional house price unrealistic: ${b_price:,}"
+
+
+def test_unit_address_normalization_suburb_hints_and_unit_enrichment() -> None:
+    cleaned, is_unit = normalize_au_address_query("12/45 Queen St, Brisbane QLD")
+    assert is_unit is True
+    assert cleaned == "45 Queen St, Brisbane QLD"
+
+    cleaned2, is_unit2 = normalize_au_address_query("Unit 4, 22 High St, Fremantle WA")
+    assert is_unit2 is True
+    assert cleaned2 == "22 High St, Fremantle WA"
+
+    cleaned3, is_unit3 = normalize_au_address_query("36 Simmental St, Wollert VIC")
+    assert is_unit3 is False
+    assert cleaned3 == "36 Simmental St, Wollert VIC"
+
+    assert extract_suburb_fallback_query("36 simmantal street, wollert vic") == "wollert vic"
+    assert extract_suburb_fallback_query("15 Dean St Albury NSW") == "Albury NSW"
+    assert _extract_hint_suburb("wollert vic 3750") == "Wollert"
+    assert _extract_hint_suburb("Albury NSW") == "Albury"
+    assert _extract_hint_state_and_postcode("22 Victoria St, Bunbury WA") == ("WA", None)
+    assert _extract_hint_state_and_postcode("36 Simmental St, Wollert 3750") == ("VIC", "3750")
+
+    # All 8 Australian postcode state bands
+    assert state_from_postcode_or_coords("2000", None, None) == "NSW"
+    assert state_from_postcode_or_coords("3750", None, None) == "VIC"
+    assert state_from_postcode_or_coords("4000", None, None) == "QLD"
+    assert state_from_postcode_or_coords("5000", None, None) == "SA"
+    assert state_from_postcode_or_coords("6000", None, None) == "WA"
+    assert state_from_postcode_or_coords("7000", None, None) == "TAS"
+    assert state_from_postcode_or_coords("2601", None, None) == "ACT"
+    assert state_from_postcode_or_coords("0800", None, None) == "NT"
+
+    # Unit/apartment enrichment auto-sets Apartment + 0 land/frontage
+    unit_enrich = client.get(
+        "/api/address/enrich",
+        params={
+            "lat": -27.4698,
+            "lon": 153.0251,
+            "suburb": "Brisbane City",
+            "postcode": "4000",
+            "state": "QLD",
+            "is_unit": "true",
+        },
+    )
+    assert unit_enrich.status_code == 200
+    sp = unit_enrich.json()["suggested_property"]
+    assert sp["property_type"] == "Apartment"
+    assert sp["land_sqm"] == 0.0
+    assert sp["frontage_m"] == 0.0
+
 

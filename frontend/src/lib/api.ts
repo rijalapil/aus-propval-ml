@@ -30,6 +30,7 @@ export interface AddressSuggestion {
   city: string;
   lat: number;
   lon: number;
+  is_unit?: boolean;
   source: string;
 }
 
@@ -234,6 +235,7 @@ export async function enrichAddress(params: {
   suburb: string;
   postcode: string;
   state: string;
+  is_unit?: boolean;
 }): Promise<AddressEnrichment> {
   const qs = new URLSearchParams({
     lat: String(params.lat),
@@ -241,6 +243,7 @@ export async function enrichAddress(params: {
     suburb: params.suburb,
     postcode: params.postcode,
     state: params.state,
+    is_unit: String(Boolean(params.is_unit)),
   });
   const res = await fetch(`${API_BASE}/api/address/enrich?${qs.toString()}`);
   if (!res.ok) throw new Error("Address enrichment unavailable");

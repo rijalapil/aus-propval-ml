@@ -103,6 +103,7 @@ async def enrich_australian_address(
     suburb: str = Query(default=""),
     postcode: str = Query(default=""),
     state: str = Query(default=""),
+    is_unit: bool = Query(default=False),
 ) -> dict[str, Any]:
     """Auto-discover nearest schools, public transport, parks, shops & smart lot profile for ANY AU address."""
     eng = get_engine()
@@ -116,6 +117,7 @@ async def enrich_australian_address(
         cbd_km=cbd_km,
         coast_km=coast_km,
         seifa_score=int(sub_profile["seifa_score"]),
+        is_unit=is_unit,
     )
     return {
         "suburb_profile": sub_profile,
